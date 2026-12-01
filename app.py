@@ -416,7 +416,9 @@ def redirect_luna_identifier_to_cantaloupe(identifier, iiif_params):
     if not cant_url:
         abort(404)
     cant_url = cant_url.rsplit("/", 4)[0]
-    return redirect(f"{cant_url}/{iiif_params}", code=302)
+    response = redirect(f"{cant_url}/{iiif_params}", code=302)
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    return response
 
 def normalise_book_shelfmark(value):
     """Turn the LUNA BOOK path component (for example ``Ms12``) into ``MS 12``."""
