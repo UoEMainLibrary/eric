@@ -591,13 +591,6 @@ def not_found(error):
     )
     return make_response(jsonify({'status': 404, 'error': 'Not found'}), 404)
 
-# ------------------------------------------------------------
-# ROUTES
-# ------------------------------------------------------------
-@app.route('/')
-def index():
-    return 'Welcome to ERIC!'
-
 @app.route('/object/<uuid:user_uuid>')
 def view_object(user_uuid):
     uuid_hex = user_uuid.hex
@@ -640,6 +633,7 @@ def view_identifier(identifier):
 # LOOKUP (your existing resolver)
 # ------------------------------------------------------------
 @app.route("/", strict_slashes=False)
+@app.route("/index.html", strict_slashes=False)
 def resolver_landing_page():
     """Serve the public landing page for the identifier resolver."""
     return send_from_directory(app.root_path, "index.html")
