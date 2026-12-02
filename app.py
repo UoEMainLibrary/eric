@@ -827,6 +827,72 @@ def find_object_for_public_search(search_term):
     return None, None
 
 
+def find_compounds_for_title_search(search_term, limit=50):
+    """Find compound objects whose title contains the supplied text.
+
+    This is intentionally a separate fallback from identifier resolution: a
+    title is not unique enough for the resolver to select a record silently.
+    Literal ``%`` and ``_`` characters are escaped so they are searched for,
+    rather than treated as SQL wildcards.
+    """
+    title = normalise_identifier_value(search_term)
+    if not title:
+        return []
+    escaped_title = title.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return (
+        CompoundObject.query
+        .options(
+            joinedload(CompoundObject.object)
+            .joinedload(Object.identifiers)
+            .joinedload(Identifier.type)
+        )
+        .filter(CompoundObject.title.ilike(f"%{escaped_title}%", escape="\\"))
+        .order_by(CompoundObject.title, CompoundObject.id)
+        .limit(limit)
+        .all()
+    )
+
+
+def render_title_search_html(compounds, searched_for):
+    """Render a choice of works for a non-unique title search."""
+    rows = []
+    for compound in compounds:
+        ark_ident = get_identifier_by_shortcode(compound.object, "ark")
+        target_value = ark_ident.value if ark_ident else compound.shelfmark
+        target = url_for("public_search", q=target_value) if target_value else None
+        title = escape(compound.title or "Untitled")
+        linked_title = f"<a href='{escape(target)}'>{title}</a>" if target else title
+        rows.append(
+            f"<tr><td>{linked_title}</td>"
+            f"<td>{escape(compound.shelfmark or '')}</td>"
+            f"<td>{escape(compound.domain or '')}</td></tr>"
+        )
+
+    return f"""
+    <html>
+    <head>
+        <title>ERIC title search: {escape(searched_for)}</title>
+        <style>
+            body {{ font-family: sans-serif; margin: 40px; }}
+            table {{ border-collapse: collapse; width: min(80%, 70rem); }}
+            td, th {{ border: 1px solid #ddd; padding: 8px; text-align: left; }}
+            th {{ background-color: #f4f4f4; }}
+        </style>
+    </head>
+    <body>
+        <h2>ERIC title search</h2>
+        <p><strong>Searched for:</strong> {escape(searched_for)}</p>
+        <p>Select a work to see its persistent citation and IIIF links.</p>
+        <table>
+            <tr><th>Title</th><th>Shelfmark</th><th>Collection area</th></tr>
+            {''.join(rows)}
+        </table>
+        <p><a href='{url_for('resolver_landing_page')}'>Return to the resolver</a></p>
+    </body>
+    </html>
+    """
+
+
 def render_object_lookup_html(obj, searched_for):
     """Render ERIC's human-readable identifier report for a resolved object."""
     html_rows = []
@@ -869,11 +935,12 @@ def render_object_lookup_html(obj, searched_for):
         citation_rows.append(("Persistent ARK", ark_url))
 
         # Image ARKs expose the Image API; work/compound ARKs expose the
-        # Presentation manifest.  Both remain N2T URLs at the point of use.
+        # Presentation manifest. Both remain N2T URLs at the point of use.
         if obj.type and obj.type.name == "Image":
             citation_rows.extend([
                 ("IIIF image", f"{ark_url}/iiif/full/!1536,1536/0/default.jpg"),
                 ("IIIF Image API information (info.json)", f"{ark_url}/iiif"),
+                ("IIIF manifest", f"{ark_url}/manifest"),
             ])
         elif obj.compound_object:
             citation_rows.append(("IIIF manifest", f"{ark_url}/manifest"))
@@ -933,11 +1000,18 @@ def render_object_lookup_html(obj, searched_for):
 
 @app.route("/search", strict_slashes=False)
 def public_search():
-    """Resolve a human-entered identifier or shelfmark to ERIC's HTML report."""
+    """Resolve an identifier/shelfmark, then fall back to a title search."""
     search_term = request.args.get("q", "")
     obj, error = find_object_for_public_search(search_term)
     if obj:
         return render_object_lookup_html(obj, search_term)
+
+    # An ambiguity in an identifier or shelfmark must not be masked by a title
+    # match: report it explicitly instead of choosing a different record.
+    if not error:
+        compounds = find_compounds_for_title_search(search_term)
+        if compounds:
+            return render_title_search_html(compounds, search_term)
 
     message = error or "No matching record was found."
     return (
