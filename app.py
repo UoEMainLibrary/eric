@@ -20,7 +20,7 @@ from sqlalchemy import func
 from sqlalchemy_utils import UUIDType
 from sqlalchemy.orm import aliased, joinedload
 from markupsafe import escape
-from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from datetime import datetime
@@ -229,6 +229,8 @@ ARCHIVESSPACE_BASE_URL = "https://archives.collections.ed.ac.uk"
 ARCHIVESSPACE_REPOSITORIES = ("2", "4", "5", "7")
 ARCHIVESSPACE_RECORD_TYPES = ("archival_objects", "resources")
 ARCHIVESSPACE_ROUTE_CACHE = {}
+ARCHIVESSPACE_SEARCH_URL = f"{ARCHIVESSPACE_BASE_URL}/search"
+DISCOVERY_SEARCH_URL = "https://discovered.ed.ac.uk/discovery/search"
 
 def mint_ark(namespace="media"):
     """Mint an ERIC ARK with the stable shoulder for its namespace.
@@ -250,6 +252,40 @@ def construct_url(url_format, id):
     if url_format and id:
         return url_format.replace("<id>", id)
     return None
+
+
+def public_ark_url(ark):
+    """Return N2T's modern, dashless public URL for a stored classic ARK."""
+    if not ark:
+        return None
+    modern_ark = ark.replace("ark:/", "ark:", 1).replace("-", "")
+    return f"https://n2t.net/{modern_ark}"
+
+
+def archives_reference_search_url(reference):
+    """Build an ArchivesSpace public search for a displayed reference."""
+    return f"{ARCHIVESSPACE_SEARCH_URL}?{urlencode({
+        'utf8': '✓',
+        'op[]': '',
+        'q[]': reference,
+        'limit': '',
+        'field[]': '',
+        'from_year[]': '',
+        'to_year[]': '',
+        'commit': 'Search',
+    })}"
+
+
+def rare_books_shelfmark_search_url(shelfmark):
+    """Build a Discovery search for a Rare Books shelfmark."""
+    query = f"any,contains,{shelfmark}"
+    return f"{DISCOVERY_SEARCH_URL}?{urlencode({
+        'query': query,
+        'tab': 'Everything',
+        'search_scope': 'UoE',
+        'vid': '44UOE_INST:44UOE_VU2',
+        'offset': '0',
+    })}"
 
 def normalise_identifier_value(identifier):
     return (identifier or "").strip().rstrip("/")
@@ -808,11 +844,14 @@ def render_object_lookup_html(obj, searched_for):
         # A Vernon accession number identifies the source catalogue record.
         # In ERIC's public report it is most useful as another route to the
         # matching Archipelago object, whose UUID is already stored alongside it.
-        url = (
-            arch_url
-            if ident.type.shortcode == "vernon_accession" and arch_url
-            else construct_url(ident.type.url_construct, ident.value)
-        )
+        if ident.type.shortcode == "vernon_accession" and arch_url:
+            url = arch_url
+        elif ident.type.shortcode == "archives_reference":
+            url = archives_reference_search_url(ident.value)
+        elif ident.type.shortcode == "rare_books_shelfmark":
+            url = rare_books_shelfmark_search_url(ident.value)
+        else:
+            url = construct_url(ident.type.url_construct, ident.value)
         rendered_value = (
             f"<a href='{escape(url)}'>{escape(ident.value)}</a>"
             if url
@@ -824,11 +863,34 @@ def render_object_lookup_html(obj, searched_for):
         )
 
     ark_ident = get_identifier_by_shortcode(obj, "ark")
+    citation_rows = []
     if ark_ident:
-        manifest_url = f"https://id.collections.ed.ac.uk/{ark_ident.value}/manifest"
-        html_rows.append(
-            "<tr><td>IIIF manifest</td>"
-            f"<td><a href='{escape(manifest_url)}'>{escape(manifest_url)}</a></td></tr>"
+        ark_url = public_ark_url(ark_ident.value)
+        citation_rows.append(("Persistent ARK", ark_url))
+
+        # Image ARKs expose the Image API; work/compound ARKs expose the
+        # Presentation manifest.  Both remain N2T URLs at the point of use.
+        if obj.type and obj.type.name == "Image":
+            citation_rows.extend([
+                ("IIIF image", f"{ark_url}/iiif/full/!1536,1536/0/default.jpg"),
+                ("IIIF Image API information (info.json)", f"{ark_url}/iiif"),
+            ])
+        elif obj.compound_object:
+            citation_rows.append(("IIIF manifest", f"{ark_url}/manifest"))
+
+    citation_section = ""
+    if citation_rows:
+        citation_section = (
+            "<section class='citations'><h3>Use and cite this record</h3>"
+            "<p>These persistent links are suitable for citation and reuse. "
+            "They resolve through N2T and do not expose a platform-specific URL.</p>"
+            "<table><tr><th>Link</th><th>URL</th></tr>"
+            + "".join(
+                f"<tr><td>{escape(label)}</td>"
+                f"<td><a href='{escape(url)}'>{escape(url)}</a></td></tr>"
+                for label, url in citation_rows
+            )
+            + "</table></section>"
         )
 
     compound = obj.compound_object
@@ -848,6 +910,8 @@ def render_object_lookup_html(obj, searched_for):
             table {{ border-collapse: collapse; width: min(80%, 70rem); }}
             td, th {{ border: 1px solid #ddd; padding: 8px; text-align: left; }}
             th {{ background-color: #f4f4f4; }}
+            .citations {{ margin: 2rem 0; }}
+            .citations table {{ width: min(100%, 70rem); }}
         </style>
     </head>
     <body>
@@ -856,6 +920,8 @@ def render_object_lookup_html(obj, searched_for):
         {compound_details}
         <p><strong>Internal UUID:</strong> {escape(str(obj.uuid))}</p>
         <p><strong>Primary ID:</strong> {escape(obj.primary_id)}</p>
+        {citation_section}
+        <h3>Source identifiers</h3>
         <table>
             <tr><th>Identifier type</th><th>Identifier</th></tr>
             {''.join(html_rows)}

@@ -25,3 +25,9 @@ SET
     description = 'Vernon accession number',
     url_construct = NULL
 WHERE shortcode = 'vernon_accession';
+
+UPDATE identifier_type
+SET
+    description = 'LUNA book-reader ID',
+    url_construct = 'https://images.is.ed.ac.uk/luna/servlet/detail/<id>'
+WHERE shortcode = 'luna_book';
