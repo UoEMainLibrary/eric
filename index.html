@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Image link resolution service | University of Edinburgh</title>
+  <title>Identifier resolution service | University of Edinburgh</title>
   <style>
     :root {
       color: #1d1d1b;
@@ -57,15 +57,119 @@
       color: #555;
       font-size: 0.95rem;
     }
+
+    .try-it {
+      display: grid;
+      gap: 1rem;
+      margin-top: 2rem;
+      padding-top: 1.75rem;
+      border-top: 1px solid #d8d4ce;
+    }
+
+    .lookup-panel {
+      padding: 1.25rem;
+      border: 1px solid #d8d4ce;
+      background: #faf9f7;
+    }
+
+    h2 {
+      margin: 0 0 0.4rem;
+      color: #333;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 1.35rem;
+      font-weight: 400;
+    }
+
+    .lookup-panel p {
+      margin-bottom: 0.8rem;
+      font-size: 1rem;
+    }
+
+    form {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.6rem;
+    }
+
+    input {
+      box-sizing: border-box;
+      flex: 1 1 15rem;
+      min-width: 0;
+      padding: 0.65rem 0.75rem;
+      border: 1px solid #777;
+      border-radius: 0;
+      font: inherit;
+    }
+
+    button {
+      padding: 0.65rem 1rem;
+      border: 0;
+      border-radius: 0;
+      background: #c7004c;
+      color: #fff;
+      cursor: pointer;
+      font: inherit;
+    }
+
+    button:hover,
+    button:focus {
+      background: #9d003c;
+    }
+
+    .hint {
+      margin-top: 0.75rem !important;
+      color: #555;
+      font-size: 0.9rem !important;
+    }
+
+    .visually-hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
   </style>
 </head>
 <body>
   <main>
     <img class="collection-image" src="Photos/0014530.jpg" alt="A horse sculpture displayed between cases of books and manuscripts.">
-    <h1>Image link resolution service</h1>
-    <p>The LUNA digital-image system has been decommissioned.</p>
-    <p>This service preserves and redirects historic University of Edinburgh LUNA image links to their current locations in Digital Collections.</p>
-    <p>If you reached this page from a saved link, please check that the full link was copied.</p>
+    <h1>Welcome to ERIC: Edinburgh Resource Identifier Collator</h1>
+    <p>With the launch of <a href="https://digital.collections.ed.ac.uk/">Edinburgh Digital Collections</a>, we are rolling out a new service to help you find your way around our digital holdings.</p>
+    <p>This service was initially mandated to ensure that existing LUNA links continue to work, resolving to their current locations in Edinburgh Digital Collections.</p>
+    <p>We have taken it a step further, though, and rolled out ARKs — persistent identifiers for galleries, libraries, archives and museums. Initially these cover Edinburgh Digital Collections media, but we intend to use them for all our Heritage Collections physical items too.</p>
+    <p>You will be able to use an ARK, digitised filename, legacy LUNA link, UUID, node ID or Cantaloupe ID from Edinburgh Digital Collections and see it resolved here. You can then use the ARK-based URL as a citation for an image, record page or manifest.</p>
+
+    <section class="try-it" aria-labelledby="try-it-heading">
+      <h2 id="try-it-heading">Try it now</h2>
+
+      <div class="lookup-panel">
+        <h2>Find an image or media file</h2>
+        <p>Enter an image filename, a LUNA identifier or URL, or an image ARK.</p>
+        <form action="/search" method="get">
+          <label class="visually-hidden" for="media-search">Image or media identifier</label>
+          <input id="media-search" name="q" type="search" required
+                 placeholder="e.g. image-0033125d-133fb351-c748-45f0-9676-ad728dc497b1.jpg">
+          <button type="submit">Look up</button>
+        </form>
+      </div>
+
+      <div class="lookup-panel">
+        <h2>Find a work or collection</h2>
+        <p>Enter a shelfmark, ARK, DSpace handle, or Collections record URL.</p>
+        <form action="/search" method="get">
+          <label class="visually-hidden" for="work-search">Work or collection identifier</label>
+          <input id="work-search" name="q" type="search" required
+                 placeholder="e.g. MS 12 or ark:83794/b…">
+          <button type="submit">Look up</button>
+        </form>
+        <p class="hint">Shelfmark matching ignores letter case, spaces and full stops.</p>
+      </div>
+    </section>
   </main>
 </body>
 </html>

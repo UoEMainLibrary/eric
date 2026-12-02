@@ -4,7 +4,16 @@
 # This file is version controlled; prefer small, reviewable changes with clear
 # intent so routing and identifier-resolution behaviour can be traced over time.
 
-from flask import Flask, jsonify, request, redirect, url_for, make_response, abort
+from flask import (
+    Flask,
+    jsonify,
+    request,
+    redirect,
+    url_for,
+    make_response,
+    abort,
+    send_from_directory,
+)
 from flask_sqlalchemy import SQLAlchemy
 from flask_uuid import FlaskUUID
 from sqlalchemy import func
@@ -630,6 +639,163 @@ def view_identifier(identifier):
 # ------------------------------------------------------------
 # LOOKUP (your existing resolver)
 # ------------------------------------------------------------
+@app.route("/", strict_slashes=False)
+def resolver_landing_page():
+    """Serve the public landing page for the identifier resolver."""
+    return send_from_directory(app.root_path, "index.html")
+
+
+def load_object_with_identifiers(object_id):
+    return (
+        Object.query
+        .options(joinedload(Object.identifiers).joinedload(Identifier.type))
+        .filter_by(id=object_id)
+        .first()
+    )
+
+
+def find_object_for_public_search(search_term):
+    """Find an object from an identifier, legacy URL, ARK, or shelfmark.
+
+    Return ``(object, error)``.  An error is supplied for ambiguous shelfmarks
+    so the public form never silently chooses the wrong work.
+    """
+    value = normalise_identifier_value(search_term)
+    if not value:
+        return None, None
+
+    candidates = [value]
+    luna_identifier = extract_luna_identifier_from_target(value)
+    if luna_identifier and luna_identifier not in candidates:
+        candidates.append(luna_identifier)
+
+    handle_match = re.search(r"(?:hdl\.handle\.net/)?(10683/\d+)(?:/|$)", value)
+    record_match = re.search(r"/record/?(\d+)(?:/|$)", urlparse(value).path, re.IGNORECASE)
+    dspace_handle = (
+        handle_match.group(1)
+        if handle_match
+        else f"10683/{record_match.group(1)}" if record_match else None
+    )
+    if dspace_handle and dspace_handle not in candidates:
+        candidates.append(dspace_handle)
+
+    # A filename is often pasted with a local path.  The stored identifier is
+    # the filename itself, so try its final path component as well.
+    filename = value.rsplit("/", 1)[-1]
+    if filename and filename not in candidates:
+        candidates.append(filename)
+
+    for candidate in candidates:
+        ident = (
+            Identifier.query
+            .filter(func.lower(Identifier.value) == candidate.lower())
+            .first()
+        )
+        if ident:
+            return load_object_with_identifiers(ident.object_id), None
+
+    # Accept a full ARK URL, or classic and modern ARKs typed directly.  The
+    # database retains classic ARKs, while resolution intentionally treats
+    # hyphens as identity-inert.
+    ark_match = re.search(r"ark:/*(\d+)/([^/?#\s]+)", unquote(value), re.IGNORECASE)
+    if ark_match and ark_match.group(1) == NAAN:
+        requested_ark = f"ark:/{NAAN}/{ark_match.group(2)}"
+        ark_matches = (
+            Identifier.query
+            .join(Identifier.type)
+            .filter(IdentifierType.shortcode.in_(ARK_IDENTIFIER_SHORTCODES))
+            .filter(func.replace(Identifier.value, "-", "") == requested_ark.replace("-", ""))
+            .all()
+        )
+        if len(ark_matches) == 1:
+            return load_object_with_identifiers(ark_matches[0].object_id), None
+        if len(ark_matches) > 1:
+            return None, "More than one record has that ARK name."
+
+    # Shelfmarks are matched in the same forgiving way as DSpace imports:
+    # upper/lower case, spaces, and full stops do not affect a match.
+    shelfmark_key = re.sub(r"[ .]", "", value.upper())
+    if shelfmark_key:
+        shelfmark_matches = (
+            CompoundObject.query
+            .filter(
+                func.replace(
+                    func.replace(func.upper(CompoundObject.shelfmark_normalised), " ", ""),
+                    ".",
+                    "",
+                ) == shelfmark_key
+            )
+            .limit(2)
+            .all()
+        )
+        if len(shelfmark_matches) == 1:
+            return load_object_with_identifiers(shelfmark_matches[0].object_id), None
+        if len(shelfmark_matches) > 1:
+            return None, "More than one work has that shelfmark; please use its ARK instead."
+
+    return None, None
+
+
+def render_object_lookup_html(obj, searched_for):
+    """Render ERIC's human-readable identifier report for a resolved object."""
+    html_rows = []
+    for ident in obj.identifiers:
+        url = construct_url(ident.type.url_construct, ident.value) or ident.value
+        html_rows.append(
+            f"<tr><td>{escape(ident.type.shortcode)}</td>"
+            f"<td><a href='{escape(url)}'>{escape(ident.value)}</a></td></tr>"
+        )
+
+    compound = obj.compound_object
+    compound_details = ""
+    if compound:
+        compound_details = (
+            f"<p><strong>Title:</strong> {escape(compound.title or '')}</p>"
+            f"<p><strong>Shelfmark:</strong> {escape(compound.shelfmark or '')}</p>"
+        )
+
+    return f"""
+    <html>
+    <head>
+        <title>ERIC lookup: {escape(searched_for)}</title>
+        <style>
+            body {{ font-family: sans-serif; margin: 40px; }}
+            table {{ border-collapse: collapse; width: min(80%, 70rem); }}
+            td, th {{ border: 1px solid #ddd; padding: 8px; text-align: left; }}
+            th {{ background-color: #f4f4f4; }}
+        </style>
+    </head>
+    <body>
+        <h2>ERIC lookup</h2>
+        <p><strong>Searched for:</strong> {escape(searched_for)}</p>
+        {compound_details}
+        <p><strong>Internal UUID:</strong> {escape(str(obj.uuid))}</p>
+        <p><strong>Primary ID:</strong> {escape(obj.primary_id)}</p>
+        <table>
+            <tr><th>Identifier type</th><th>Identifier</th></tr>
+            {''.join(html_rows)}
+        </table>
+    </body>
+    </html>
+    """
+
+
+@app.route("/search", strict_slashes=False)
+def public_search():
+    """Resolve a human-entered identifier or shelfmark to ERIC's HTML report."""
+    search_term = request.args.get("q", "")
+    obj, error = find_object_for_public_search(search_term)
+    if obj:
+        return render_object_lookup_html(obj, search_term)
+
+    message = error or "No matching record was found."
+    return (
+        f"<h2>ERIC lookup</h2><p>{escape(message)}</p>"
+        f"<p><a href='{url_for('resolver_landing_page')}'>Return to the resolver</a></p>",
+        404,
+    )
+
+
 @app.route("/lookup/<path:identifier_value>")
 def lookup(identifier_value):
     identifier_value = normalise_identifier_value(identifier_value)
@@ -647,14 +813,9 @@ def lookup(identifier_value):
         return jsonify({"error": "Object not found"}), 404
 
     all_ids = {}
-    html_rows = []
     for i in obj.identifiers:
         url = construct_url(i.type.url_construct, i.value) or i.value
         all_ids[i.type.shortcode] = url
-        html_rows.append(
-            f"<tr><td>{escape(i.type.shortcode)}</td>"
-            f"<td><a href='{escape(url)}'>{escape(i.value)}</a></td></tr>"
-        )
 
     # Default redirect → ARCH record
     if request.args.get("format") is None:
@@ -664,29 +825,7 @@ def lookup(identifier_value):
             return redirect(arch_url, code=302)
 
     if request.args.get("format") == "html":
-        html = f"""
-        <html>
-        <head>
-            <title>Lookup: {escape(identifier_value)}</title>
-            <style>
-                body {{ font-family: sans-serif; margin: 40px; }}
-                table {{ border-collapse: collapse; width: 80%; }}
-                td, th {{ border: 1px solid #ddd; padding: 8px; }}
-                th {{ background-color: #f4f4f4; }}
-            </style>
-        </head>
-        <body>
-            <h2>Object Lookup</h2>
-            <p><strong>Internal UUID:</strong> {escape(obj.uuid)}</p>
-            <p><strong>Primary ID:</strong> {escape(obj.primary_id)}</p>
-            <table>
-                <tr><th>Identifier Type</th><th>Value</th></tr>
-                {''.join(html_rows)}
-            </table>
-        </body>
-        </html>
-        """
-        return html
+        return render_object_lookup_html(obj, identifier_value)
 
     return jsonify({
         "uuid": str(obj.uuid),
