@@ -20,7 +20,9 @@ from sqlalchemy import func
 from sqlalchemy_utils import UUIDType
 from sqlalchemy.orm import aliased, joinedload
 from markupsafe import escape
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 from datetime import datetime
 import re
 import uuid
@@ -223,6 +225,10 @@ ARK_SHOULDERS = {
     "media": "d",
 }
 ARK_IDENTIFIER_SHORTCODES = ("ark", "ark_legacy")
+ARCHIVESSPACE_BASE_URL = "https://archives.collections.ed.ac.uk"
+ARCHIVESSPACE_REPOSITORIES = ("2", "4", "5", "7")
+ARCHIVESSPACE_RECORD_TYPES = ("archival_objects", "resources")
+ARCHIVESSPACE_ROUTE_CACHE = {}
 
 def mint_ark(namespace="media"):
     """Mint an ERIC ARK with the stable shoulder for its namespace.
@@ -555,6 +561,42 @@ def extract_luna_identifier_from_route(route, seen_tokens=None):
     seen_tokens.add(token)
     return extract_luna_identifier_from_route(nested_route, seen_tokens)
 
+
+def find_archivesspace_target(record_id):
+    """Locate an ArchivesSpace record when only its numeric record ID is known.
+
+    Current ERIC source metadata retains the ArchivesSpace record ID but not
+    repository or record type.  Probe the small, fixed set of in-scope public
+    paths and cache successful choices until the app restarts.
+    """
+    record_id = (record_id or "").strip()
+    if not re.fullmatch(r"\d+", record_id):
+        return None
+    if record_id in ARCHIVESSPACE_ROUTE_CACHE:
+        return ARCHIVESSPACE_ROUTE_CACHE[record_id]
+
+    for repository in ARCHIVESSPACE_REPOSITORIES:
+        for record_type in ARCHIVESSPACE_RECORD_TYPES:
+            target = (
+                f"{ARCHIVESSPACE_BASE_URL}/repositories/{repository}/"
+                f"{record_type}/{quote(record_id, safe='')}"
+            )
+            try:
+                # A GET is more portable than HEAD across ArchivesSpace and
+                # its fronting infrastructure; the response body is not read.
+                with urlopen(
+                    Request(target, headers={"User-Agent": "ERIC identifier resolver"}),
+                    timeout=3,
+                ) as response:
+                    if 200 <= response.status < 300:
+                        ARCHIVESSPACE_ROUTE_CACHE[record_id] = target
+                        return target
+            except (HTTPError, URLError, OSError):
+                continue
+
+    return None
+
+
 def init_identifier_types():
     defaults = [
         # ARK values are stored in full (for example ``ark:/83794/<uuid>``),
@@ -567,9 +609,13 @@ def init_identifier_types():
         ("file", "Source Filename", None),
         ("cantaloupe", "IIIF Cantaloupe ID",
          "https://digital.collections.ed.ac.uk/cantaloupe/iiif/2/<id>/full/600,/0/default.jpg"),
-        ("archives_space", "ArchivesSpace record ID", None),
-        ("alma", "Alma record ID", None),
-        ("vernon", "Vernon record ID", None),
+        ("archives_space", "ArchivesSpace record ID",
+         "https://id.collections.ed.ac.uk/archives-space/<id>"),
+        ("alma", "Alma record ID",
+         "https://discovered.ed.ac.uk/permalink/44UOE_INST/1lk19of/alma<id>"),
+        ("vernon", "Vernon system ID",
+         "https://vernonapi.is.ed.ac.uk/vcms-api/oecgi4.exe/datafiles/object/<id>"),
+        ("vernon_accession", "Vernon accession number", None),
         ("dspace_handle", "DSpace Handle", None),
     ]
     for shortcode, desc, url in defaults:
@@ -643,6 +689,15 @@ def resolver_landing_page():
 def resolver_landing_image():
     """Serve the photograph used solely by the public resolver landing page."""
     return send_from_directory(f"{app.root_path}/Photos", "0014530.jpg")
+
+
+@app.route("/archives-space/<record_id>", strict_slashes=False)
+def resolve_archivesspace(record_id):
+    """Redirect an ERIC ArchivesSpace ID to its public record page."""
+    target = find_archivesspace_target(record_id)
+    if not target:
+        abort(404)
+    return redirect(target, code=302)
 
 
 def load_object_with_identifiers(object_id):
@@ -739,11 +794,41 @@ def find_object_for_public_search(search_term):
 def render_object_lookup_html(obj, searched_for):
     """Render ERIC's human-readable identifier report for a resolved object."""
     html_rows = []
+    arch_ident = get_identifier_by_shortcode(obj, "arch")
+    arch_url = (
+        construct_url(arch_ident.type.url_construct, arch_ident.value)
+        if arch_ident
+        else None
+    )
     for ident in obj.identifiers:
-        url = construct_url(ident.type.url_construct, ident.value) or ident.value
+        # Legacy ARKs remain resolver aliases, but showing an unshouldered
+        # historical form invites people to cite it instead of the canonical ARK.
+        if ident.type.shortcode == "ark_legacy":
+            continue
+        # A Vernon accession number identifies the source catalogue record.
+        # In ERIC's public report it is most useful as another route to the
+        # matching Archipelago object, whose UUID is already stored alongside it.
+        url = (
+            arch_url
+            if ident.type.shortcode == "vernon_accession" and arch_url
+            else construct_url(ident.type.url_construct, ident.value)
+        )
+        rendered_value = (
+            f"<a href='{escape(url)}'>{escape(ident.value)}</a>"
+            if url
+            else escape(ident.value)
+        )
         html_rows.append(
-            f"<tr><td>{escape(ident.type.shortcode)}</td>"
-            f"<td><a href='{escape(url)}'>{escape(ident.value)}</a></td></tr>"
+            f"<tr><td>{escape(ident.type.description)}</td>"
+            f"<td>{rendered_value}</td></tr>"
+        )
+
+    ark_ident = get_identifier_by_shortcode(obj, "ark")
+    if ark_ident:
+        manifest_url = f"https://id.collections.ed.ac.uk/{ark_ident.value}/manifest"
+        html_rows.append(
+            "<tr><td>IIIF manifest</td>"
+            f"<td><a href='{escape(manifest_url)}'>{escape(manifest_url)}</a></td></tr>"
         )
 
     compound = obj.compound_object
