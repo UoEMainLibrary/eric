@@ -598,19 +598,21 @@ def extract_luna_identifier_from_route(route, seen_tokens=None):
     return extract_luna_identifier_from_route(nested_route, seen_tokens)
 
 
-def find_archivesspace_target(record_id):
-    """Locate an ArchivesSpace record when only its numeric record ID is known.
+def find_archivesspace_targets(record_id):
+    """Locate ArchivesSpace records when only a numeric record ID is known.
 
     Current ERIC source metadata retains the ArchivesSpace record ID but not
-    repository or record type.  Probe the small, fixed set of in-scope public
-    paths and cache successful choices until the app restarts.
+    repository or record type. Probe the small, fixed set of in-scope public
+    paths and cache every successful choice until the app restarts, rather than
+    silently preferring one if a source-system running number collides.
     """
     record_id = (record_id or "").strip()
     if not re.fullmatch(r"\d+", record_id):
-        return None
+        return []
     if record_id in ARCHIVESSPACE_ROUTE_CACHE:
         return ARCHIVESSPACE_ROUTE_CACHE[record_id]
 
+    targets = []
     for repository in ARCHIVESSPACE_REPOSITORIES:
         for record_type in ARCHIVESSPACE_RECORD_TYPES:
             target = (
@@ -625,12 +627,12 @@ def find_archivesspace_target(record_id):
                     timeout=3,
                 ) as response:
                     if 200 <= response.status < 300:
-                        ARCHIVESSPACE_ROUTE_CACHE[record_id] = target
-                        return target
+                        targets.append((repository, record_type, target))
             except (HTTPError, URLError, OSError):
                 continue
 
-    return None
+    ARCHIVESSPACE_ROUTE_CACHE[record_id] = targets
+    return targets
 
 
 def init_identifier_types():
@@ -729,11 +731,44 @@ def resolver_landing_image():
 
 @app.route("/archives-space/<record_id>", strict_slashes=False)
 def resolve_archivesspace(record_id):
-    """Redirect an ERIC ArchivesSpace ID to its public record page."""
-    target = find_archivesspace_target(record_id)
-    if not target:
+    """Resolve an ArchivesSpace ID without guessing a colliding route."""
+    targets = find_archivesspace_targets(record_id)
+    if not targets:
         abort(404)
-    return redirect(target, code=302)
+    if len(targets) == 1:
+        return redirect(targets[0][2], code=302)
+    return render_archivesspace_choice_html(targets, record_id)
+
+
+def render_archivesspace_choice_html(targets, record_id):
+    """Render a choice when an ArchivesSpace numeric ID has several matches."""
+    rows = "".join(
+        f"<tr><td>{escape(repository)}</td>"
+        f"<td>{escape(record_type.replace('_', ' ').rstrip('s'))}</td>"
+        f"<td><a href='{escape(target)}'>{escape(target)}</a></td></tr>"
+        for repository, record_type, target in targets
+    )
+    return f"""
+    <html>
+    <head>
+        <title>ERIC ArchivesSpace choice: {escape(record_id)}</title>
+        <style>
+            body {{ font-family: sans-serif; margin: 40px; }}
+            table {{ border-collapse: collapse; width: min(80%, 70rem); }}
+            td, th {{ border: 1px solid #ddd; padding: 8px; text-align: left; }}
+            th {{ background-color: #f4f4f4; }}
+        </style>
+    </head>
+    <body>
+        <h2>ArchivesSpace record choice</h2>
+        <p>Identifier <strong>{escape(record_id)}</strong> matches more than one public ArchivesSpace record. Select the intended record.</p>
+        <table>
+            <tr><th>Repository</th><th>Record type</th><th>Record</th></tr>
+            {rows}
+        </table>
+    </body>
+    </html>
+    """
 
 
 def load_object_with_identifiers(object_id):
@@ -745,15 +780,16 @@ def load_object_with_identifiers(object_id):
     )
 
 
-def find_object_for_public_search(search_term):
+def find_object_for_public_search(search_term, identifier_shortcode=None):
     """Find an object from an identifier, legacy URL, ARK, or shelfmark.
 
-    Return ``(object, error)``.  An error is supplied for ambiguous shelfmarks
-    so the public form never silently chooses the wrong work.
+    Return ``(object, error, ambiguous_identifiers)``.  A bare source-system
+    running number can occur in several identifier schemes, so callers receive
+    those possible identifiers rather than silently selecting one.
     """
     value = normalise_identifier_value(search_term)
     if not value:
-        return None, None
+        return None, None, []
 
     candidates = [value]
     luna_identifier = extract_luna_identifier_from_target(value)
@@ -777,13 +813,21 @@ def find_object_for_public_search(search_term):
         candidates.append(filename)
 
     for candidate in candidates:
-        ident = (
+        identifier_query = (
             Identifier.query
             .filter(func.lower(Identifier.value) == candidate.lower())
-            .first()
         )
-        if ident:
-            return load_object_with_identifiers(ident.object_id), None
+        if identifier_shortcode:
+            identifier_query = (
+                identifier_query
+                .join(Identifier.type)
+                .filter(IdentifierType.shortcode == identifier_shortcode)
+            )
+        identifier_matches = identifier_query.all()
+        if len(identifier_matches) == 1:
+            return load_object_with_identifiers(identifier_matches[0].object_id), None, []
+        if len(identifier_matches) > 1:
+            return None, None, identifier_matches
 
     # Accept a full ARK URL, or classic and modern ARKs typed directly.  The
     # database retains classic ARKs, while resolution intentionally treats
@@ -799,9 +843,9 @@ def find_object_for_public_search(search_term):
             .all()
         )
         if len(ark_matches) == 1:
-            return load_object_with_identifiers(ark_matches[0].object_id), None
+            return load_object_with_identifiers(ark_matches[0].object_id), None, []
         if len(ark_matches) > 1:
-            return None, "More than one record has that ARK name."
+            return None, "More than one record has that ARK name.", []
 
     # Shelfmarks are matched in the same forgiving way as DSpace imports:
     # upper/lower case, spaces, and full stops do not affect a match.
@@ -820,11 +864,11 @@ def find_object_for_public_search(search_term):
             .all()
         )
         if len(shelfmark_matches) == 1:
-            return load_object_with_identifiers(shelfmark_matches[0].object_id), None
+            return load_object_with_identifiers(shelfmark_matches[0].object_id), None, []
         if len(shelfmark_matches) > 1:
-            return None, "More than one work has that shelfmark; please use its ARK instead."
+            return None, "More than one work has that shelfmark; please use its ARK instead.", []
 
-    return None, None
+    return None, None, []
 
 
 def find_compounds_for_title_search(search_term, limit=50):
@@ -885,6 +929,49 @@ def render_title_search_html(compounds, searched_for):
         <p>Select a work to see its persistent citation and IIIF links.</p>
         <table>
             <tr><th>Title</th><th>Shelfmark</th><th>Collection area</th></tr>
+            {''.join(rows)}
+        </table>
+        <p><a href='{url_for('resolver_landing_page')}'>Return to the resolver</a></p>
+    </body>
+    </html>
+    """
+
+
+def render_identifier_choice_html(identifiers, searched_for):
+    """Ask the user to choose when a bare value occurs in several schemes."""
+    rows = []
+    for ident in identifiers:
+        obj = load_object_with_identifiers(ident.object_id)
+        compound = obj.compound_object
+        record_label = compound.title if compound and compound.title else obj.type.name
+        target = url_for(
+            "public_search",
+            q=ident.value,
+            identifier_type=ident.type.shortcode,
+        )
+        rows.append(
+            f"<tr><td>{escape(ident.type.description)}</td>"
+            f"<td><a href='{escape(target)}'>{escape(ident.value)}</a></td>"
+            f"<td>{escape(record_label or '')}</td></tr>"
+        )
+
+    return f"""
+    <html>
+    <head>
+        <title>ERIC identifier choice: {escape(searched_for)}</title>
+        <style>
+            body {{ font-family: sans-serif; margin: 40px; }}
+            table {{ border-collapse: collapse; width: min(80%, 70rem); }}
+            td, th {{ border: 1px solid #ddd; padding: 8px; text-align: left; }}
+            th {{ background-color: #f4f4f4; }}
+        </style>
+    </head>
+    <body>
+        <h2>ERIC identifier choice</h2>
+        <p><strong>Searched for:</strong> {escape(searched_for)}</p>
+        <p>This value occurs in more than one identifier scheme. Select the intended record.</p>
+        <table>
+            <tr><th>Identifier type</th><th>Identifier</th><th>Record</th></tr>
             {''.join(rows)}
         </table>
         <p><a href='{url_for('resolver_landing_page')}'>Return to the resolver</a></p>
@@ -1002,13 +1089,19 @@ def render_object_lookup_html(obj, searched_for):
 def public_search():
     """Resolve an identifier/shelfmark, then fall back to a title search."""
     search_term = request.args.get("q", "")
-    obj, error = find_object_for_public_search(search_term)
+    identifier_shortcode = request.args.get("identifier_type")
+    obj, error, ambiguous_identifiers = find_object_for_public_search(
+        search_term, identifier_shortcode
+    )
     if obj:
         return render_object_lookup_html(obj, search_term)
 
+    if ambiguous_identifiers:
+        return render_identifier_choice_html(ambiguous_identifiers, search_term)
+
     # An ambiguity in an identifier or shelfmark must not be masked by a title
     # match: report it explicitly instead of choosing a different record.
-    if not error:
+    if not error and not identifier_shortcode:
         compounds = find_compounds_for_title_search(search_term)
         if compounds:
             return render_title_search_html(compounds, search_term)
