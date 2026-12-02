@@ -639,6 +639,12 @@ def resolver_landing_page():
     return send_from_directory(app.root_path, "index.html")
 
 
+@app.route("/Photos/0014530.jpg", strict_slashes=False)
+def resolver_landing_image():
+    """Serve the photograph used solely by the public resolver landing page."""
+    return send_from_directory(f"{app.root_path}/Photos", "0014530.jpg")
+
+
 def load_object_with_identifiers(object_id):
     return (
         Object.query
