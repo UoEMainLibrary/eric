@@ -3,12 +3,15 @@
 
 Rows with a blank ``status`` in the duplicate-shelfmark review are retained.
 Every nonblank-status review row is excluded by its exact collection and URI.
-The URI is deliberately used instead of the review shelfmark because Excel may
-alter significant zeroes in shelfmark text while saving the review file.
+For retained reviewed rows, the edited review ``shelfmark`` replaces the source
+``dc.identifier`` value.  The URI remains the stable matching key because
+Excel may alter significant zeroes in shelfmark text while saving the review
+file.
 """
 
 import argparse
 import csv
+import unicodedata
 from pathlib import Path
 
 import bootstrap
@@ -31,16 +34,21 @@ def parse_args():
 
 def source_key(row):
     return (
-        (row.get("collection") or "").strip(),
-        (row.get("dc.identifier.uri") or "").strip(),
+        normalise_key(row.get("collection")),
+        normalise_key(row.get("dc.identifier.uri")),
     )
 
 
 def review_key(row):
     return (
-        (row.get("collection") or "").strip(),
-        (row.get("dspace_uri") or "").strip(),
+        normalise_key(row.get("collection")),
+        normalise_key(row.get("dspace_uri")),
     )
+
+
+def normalise_key(value):
+    """Make copied spreadsheet keys comparable without changing their output."""
+    return unicodedata.normalize("NFKC", (value or "").strip())
 
 
 def main():
@@ -52,12 +60,31 @@ def main():
     with args.review.open(encoding="utf-8-sig", newline="") as handle:
         review_rows = list(csv.DictReader(handle))
 
+    review_by_key = {}
+    for row in review_rows:
+        key = review_key(row)
+        if not key[0] or not key[1]:
+            raise SystemExit("Review CSV contains a row without collection or DSpace URI.")
+        if key in review_by_key:
+            raise SystemExit(f"Review CSV contains duplicate collection/URI key: {key!r}")
+        review_by_key[key] = row
+
     excluded = {
-        review_key(row)
-        for row in review_rows
-        if (row.get("status") or "").strip()
+        key for key, row in review_by_key.items() if (row.get("status") or "").strip()
     }
-    output_rows = [row for row in source_rows if source_key(row) not in excluded]
+    output_rows = []
+    for source_row in source_rows:
+        key = source_key(source_row)
+        if key in excluded:
+            continue
+        output_row = dict(source_row)
+        review_row = review_by_key.get(key)
+        if review_row:
+            reviewed_shelfmark = (review_row.get("shelfmark") or "").strip()
+            if not reviewed_shelfmark:
+                raise SystemExit(f"Retained review row has no shelfmark: {key!r}")
+            output_row["dc.identifier"] = reviewed_shelfmark
+        output_rows.append(output_row)
     missing = excluded - {source_key(row) for row in source_rows}
     if missing:
         raise SystemExit(f"{len(missing)} reviewed exclusion(s) did not match a source row.")

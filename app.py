@@ -542,7 +542,10 @@ def extract_luna_search_shelfmark(target_url):
         query_values[0].strip(),
         re.IGNORECASE,
     )
-    return normalise_book_shelfmark(match.group(1)) if match else None
+    # This is a query value, not a BOOK reader path segment.  In particular,
+    # preserve meaningful letter-number combinations such as ``Coll-203/B6``;
+    # ``normalise_book_shelfmark`` would turn that into ``COLL-203/B 6``.
+    return " ".join(match.group(1).upper().split()) if match else None
 
 def redirect_luna_search_to_arch(target_url):
     shelfmark = extract_luna_search_shelfmark(target_url)
