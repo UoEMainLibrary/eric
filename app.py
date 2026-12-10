@@ -523,9 +523,11 @@ def redirect_book_to_manifest(mediafile):
 def extract_luna_search_shelfmark(target_url):
     """Extract a quoted shelfmark from a legacy LUNA search URL.
 
-    A LUNA search TinyURL is resolvable only when its sole ``q`` value is a
-    quoted phrase, such as ``q=%22MS%206%22``. Other searches are intentionally
-    left unresolved rather than guessing what the user meant.
+    ERIC intentionally resolves only explicit exact-shelfmark searches.  LUNA
+    expresses these either as a quoted phrase (``q=%22Coll-2080%22``) or as a
+    fielded query (``q=work_shelfmark%3D%22Coll-2042%22``).  Other search
+    parameters, including ``search=SUBMIT`` and ``QuickSearchA``, are UI
+    controls and do not affect the identifier.
     """
     parsed = urlparse(target_url)
     if parsed.path.rstrip("/") != "/luna/servlet/view/search":
@@ -535,7 +537,11 @@ def extract_luna_search_shelfmark(target_url):
     if len(query_values) != 1:
         return None
 
-    match = re.fullmatch(r'"([^"\r\n]+)"', query_values[0].strip())
+    match = re.fullmatch(
+        r'(?:work_shelfmark\s*=\s*)?"([^"\r\n]+)"',
+        query_values[0].strip(),
+        re.IGNORECASE,
+    )
     return normalise_book_shelfmark(match.group(1)) if match else None
 
 def redirect_luna_search_to_arch(target_url):
@@ -1025,8 +1031,8 @@ def render_object_lookup_html(obj, searched_for):
         # Presentation manifest. Both remain N2T URLs at the point of use.
         if obj.type and obj.type.name == "Image":
             citation_rows.extend([
-                ("IIIF image", f"{ark_url}/iiif/full/!1536,1536/0/default.jpg"),
-                ("IIIF Image API information (info.json)", f"{ark_url}/iiif"),
+                ("IIIF image", f"{ark_url}/full/!1536,1536/0/default.jpg"),
+                ("IIIF Image API information (info.json)", f"{ark_url}/info.json"),
                 ("IIIF manifest", f"{ark_url}/manifest"),
             ])
         elif obj.compound_object:
@@ -1153,8 +1159,14 @@ def lookup(identifier_value):
     })
 
 # ------------------------------------------------------------
-# NEW: LUNA DETAIL → ARCH
+# LEGACY LUNA SEARCH AND DETAIL → ARCH
 # ------------------------------------------------------------
+@app.route("/luna/servlet/view/search", strict_slashes=False)
+def luna_view_search():
+    """Resolve a legacy exact-shelfmark LUNA search to its EDC work record."""
+    return redirect_luna_search_to_arch(request.url)
+
+
 @app.route("/luna/servlet/detail/<path:identifier>")
 def luna_detail(identifier):
     return redirect_luna_identifier_to_arch(identifier)
@@ -1395,6 +1407,15 @@ def redirect_ark_to_cantaloupe(naan, suffix, iiif_params, obj=None):
     return redirect(f"{get_cantaloupe_base_url(cant_ident)}/{iiif_params}", code=302)
 
 
+def canonical_ark_qualified_path(naan, canonical_ark, qualifier):
+    """Return ERIC's canonical local path for an ARK qualifier."""
+    canonical_suffix = canonical_ark.removeprefix(f"ark:/{naan}/")
+    path = f"/ark:/{naan}/{canonical_suffix}/{qualifier.lstrip('/')}"
+    if request.query_string:
+        path = f"{path}?{request.query_string.decode()}"
+    return path
+
+
 @app.route("/ark:<naan>/<ark_suffix>/manifest", strict_slashes=False)
 @app.route("/ark:/<naan>/<ark_suffix>/manifest", strict_slashes=False)
 def ark_manifest(naan, ark_suffix):
@@ -1421,30 +1442,61 @@ def ark_manifest(naan, ark_suffix):
     return response
 
 
-@app.route("/ark:<naan>/<ark_suffix>/iiif", strict_slashes=False)
-@app.route("/ark:/<naan>/<ark_suffix>/iiif", strict_slashes=False)
-def ark_iiif_info(naan, ark_suffix):
-    """Resolve an image ARK's bare IIIF service URL to Cantaloupe info.json."""
+@app.route("/ark:<naan>/<ark_suffix>/info.json", strict_slashes=False)
+@app.route("/ark:/<naan>/<ark_suffix>/info.json", strict_slashes=False)
+def ark_info_json(naan, ark_suffix):
+    """Resolve an image ARK's canonical IIIF Image API information document."""
     canonical_ark, obj = fetch_object_for_ark(naan, ark_suffix)
     canonical_redirect = redirect_to_canonical_ark(
-        naan, ark_suffix, canonical_ark, "/iiif"
+        naan, ark_suffix, canonical_ark, "/info.json"
     )
     if canonical_redirect:
         return canonical_redirect
     return redirect_ark_to_cantaloupe(naan, ark_suffix, "info.json", obj)
 
 
-@app.route("/ark:<naan>/<ark_suffix>/iiif/<path:iiif_params>")
-@app.route("/ark:/<naan>/<ark_suffix>/iiif/<path:iiif_params>")
-def ark_iiif(naan, ark_suffix, iiif_params):
-    """Resolve an image ARK's IIIF Image API request to Cantaloupe."""
+@app.route("/ark:<naan>/<ark_suffix>/<region>/<size>/<rotation>/<quality_format>")
+@app.route("/ark:/<naan>/<ark_suffix>/<region>/<size>/<rotation>/<quality_format>")
+def ark_iiif_image(naan, ark_suffix, region, size, rotation, quality_format):
+    """Resolve a canonical IIIF Image API request for an image ARK."""
+    iiif_params = f"{region}/{size}/{rotation}/{quality_format}"
     canonical_ark, obj = fetch_object_for_ark(naan, ark_suffix)
     canonical_redirect = redirect_to_canonical_ark(
-        naan, ark_suffix, canonical_ark, f"/iiif/{iiif_params}"
+        naan, ark_suffix, canonical_ark, f"/{iiif_params}"
     )
     if canonical_redirect:
         return canonical_redirect
     return redirect_ark_to_cantaloupe(naan, ark_suffix, iiif_params, obj)
+
+
+@app.route("/ark:<naan>/<ark_suffix>/iiif", strict_slashes=False)
+@app.route("/ark:/<naan>/<ark_suffix>/iiif", strict_slashes=False)
+def ark_iiif_info(naan, ark_suffix):
+    """Redirect the former bare Image API alias to canonical ``info.json``."""
+    canonical_ark, _ = fetch_object_for_ark(naan, ark_suffix)
+    return redirect(
+        canonical_ark_qualified_path(naan, canonical_ark, "info.json"), code=301
+    )
+
+
+@app.route("/ark:<naan>/<ark_suffix>/iiif/manifest", strict_slashes=False)
+@app.route("/ark:/<naan>/<ark_suffix>/iiif/manifest", strict_slashes=False)
+def ark_iiif_manifest_alias(naan, ark_suffix):
+    """Accept the intuitive historic-style path, while canonicalising it."""
+    canonical_ark, _ = fetch_object_for_ark(naan, ark_suffix)
+    return redirect(
+        canonical_ark_qualified_path(naan, canonical_ark, "manifest"), code=301
+    )
+
+
+@app.route("/ark:<naan>/<ark_suffix>/iiif/<path:iiif_params>")
+@app.route("/ark:/<naan>/<ark_suffix>/iiif/<path:iiif_params>")
+def ark_iiif(naan, ark_suffix, iiif_params):
+    """Redirect the former Image API namespace to the canonical ARK path."""
+    canonical_ark, _ = fetch_object_for_ark(naan, ark_suffix)
+    return redirect(
+        canonical_ark_qualified_path(naan, canonical_ark, iiif_params), code=301
+    )
 
 
 @app.route("/ark:<naan>/<path:suffix>")

@@ -21,7 +21,6 @@ from scripts.archipelago_sweep import (
     extract_cantaloupe_identifier_from_image,
     fetch_cantaloupe_data,
     fetch_iiif_dimensions,
-    fetch_luna_identifier,
     fetch_source_page,
     load_crawl_checkpoint,
     log,
@@ -610,9 +609,13 @@ def collect_page_rows(
     return list(page_rows_by_file.values())
 
 
-def populate_luna_identifiers(page_rows, object_index, session, luna_cache, counters, verbose):
-    rows_needing_lookup = []
+def populate_stored_luna_identifiers(page_rows, object_index, counters):
+    """Reuse only LUNA IDs already stored in ERIC.
 
+    Legacy LUNA is retired, so the sync must never make outbound LUNA lookups.
+    Placeholders imported from the reconciled legacy CSV provide the mapping for
+    images not yet present in Archipelago.
+    """
     for row in page_rows:
         matches = find_matching_objects_from_index(
             row,
@@ -624,41 +627,13 @@ def populate_luna_identifiers(page_rows, object_index, session, luna_cache, coun
         if existing_luna and existing_luna.value:
             row["luna"] = existing_luna.value
             counters["reused_luna"] += 1
-            continue
-
-        rows_needing_lookup.append(row)
-
-    if not rows_needing_lookup:
-        return
-
-    for row in rows_needing_lookup:
-        try:
-            counters["queried_luna"] += 1
-            luna_identifier, attempted_queries = fetch_luna_identifier(
-                session,
-                row["source_filename"],
-                luna_cache,
-                verbose=verbose,
-            )
-        except Exception as exc:
-            print(f"Warning: Could not fetch LUNA ID for {row['source_filename']}: {exc}")
-            luna_identifier = None
-            attempted_queries = []
-
-        row["luna"] = normalise_identifier_value(luna_identifier)
-        if not row["luna"]:
-            counters["missing_luna_rows"] += 1
-            attempted_text = " | ".join(attempted_queries) or "no queries recorded"
-            print(
-                f"Warning: Could not resolve LUNA ID for {row['file']} "
-                f"on Archipelago record {row['arch']}. Tried: {attempted_text}"
-            )
+        else:
+            counters["missing_stored_luna"] += 1
 
 
 def process_page_rows(
     page_rows,
     session,
-    luna_cache,
     iiif_info_cache,
     identifier_types,
     object_types,
@@ -691,13 +666,10 @@ def process_page_rows(
     else:
         rows_to_consider = list(page_rows)
 
-    populate_luna_identifiers(
+    populate_stored_luna_identifiers(
         rows_to_consider,
         initial_index,
-        session,
-        luna_cache,
         counters,
-        verbose,
     )
     luna_index = build_object_index(
         rows_to_consider,
@@ -777,7 +749,6 @@ def sync_missing_images_from_snapshot(
     session,
     identifier_types,
     object_types,
-    luna_cache,
     iiif_info_cache,
     cantaloupe_cache,
     counters,
@@ -827,7 +798,6 @@ def sync_missing_images_from_snapshot(
         process_page_rows(
             page_rows,
             session,
-            luna_cache,
             iiif_info_cache,
             identifier_types,
             object_types,
@@ -853,7 +823,6 @@ def repair_missing_cantaloupe_from_snapshot(
     session,
     identifier_types,
     object_types,
-    luna_cache,
     iiif_info_cache,
     cantaloupe_cache,
     counters,
@@ -904,7 +873,7 @@ def repair_missing_cantaloupe_from_snapshot(
             newest_first=True, created_since=None, processed_files=processed_files,
         )
         process_page_rows(
-            page_rows, session, luna_cache, iiif_info_cache, identifier_types, object_types, counters,
+            page_rows, session, iiif_info_cache, identifier_types, object_types, counters,
             verbose, dry_run=dry_run, load_missing_only=False,
             arch_uuid_changes=arch_uuid_changes,
         )
@@ -1052,7 +1021,6 @@ def main():
         http_retries=args.http_retries,
         retry_backoff=args.retry_backoff,
     )
-    luna_cache = {}
     iiif_info_cache = {}
     cantaloupe_cache = {}
     processed_files = None
@@ -1121,7 +1089,6 @@ def main():
                 session,
                 identifier_types,
                 object_types,
-                luna_cache,
                 iiif_info_cache,
                 cantaloupe_cache,
                 counters,
@@ -1208,7 +1175,6 @@ def main():
             process_page_rows(
                 page_rows,
                 session,
-                luna_cache,
                 iiif_info_cache,
                 identifier_types,
                 object_types,

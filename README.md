@@ -70,3 +70,13 @@ Useful commands:
 - `python3 scripts/ingest_dspace_handles.py` previews importing canonical
   `dspace_handle` identifiers from `dc.identifier.uri`; apply migration 007,
   review the report, then add `--apply` to write them.
+- `python3 scripts/ingest_luna_image_placeholders.py` previews loading the
+  reconciled legacy-LUNA CSV from `data/output/`. It never calls LUNA: it
+  enriches an existing Image matched by filename or LUNA ID, or creates an
+  Image placeholder with those identifiers and a media ARK. Add `--apply`
+  after reviewing the result.
+- `python3 scripts/ingest_dspace_compound_placeholders.py` previews loading
+  the reviewed DSpace CSV from `data/output/`. It reuses an existing compound
+  object matched by DSpace Handle or an unambiguous normalised shelfmark, or
+  creates a museums Compound Object placeholder with its handle and ARK. Apply
+  migration 007 first, then add `--apply` after reviewing the result.
