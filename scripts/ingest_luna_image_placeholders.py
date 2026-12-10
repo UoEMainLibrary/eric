@@ -70,8 +70,10 @@ def main():
         parsed_rows.append((number, filename, luna))
     if len({filename for _, filename, _ in parsed_rows}) != len(parsed_rows):
         raise SystemExit("Source has repeated filenames; reconcile it before importing.")
-    if len({luna for _, _, luna in parsed_rows}) != len(parsed_rows):
-        raise SystemExit("Source has repeated LUNA identifiers; reconcile it before importing.")
+    # A legacy LUNA record can legitimately have more than one source filename
+    # (for example an alternate ingest filename).  They should enrich one ERIC
+    # Image rather than create competing Images, so do not reject repeated
+    # LUNA IDs here. Conflicting pre-existing objects are still rejected below.
 
     with app.app_context():
         types = {item.shortcode: item for item in IdentifierType.query.all()}
@@ -126,6 +128,11 @@ def main():
                     ensure_identifier(obj, types["ark"], mint_ark("media"), counters)
                     counters["minted_arks"] += 1
                 savepoint.commit()
+                # Make records created or enriched earlier in this input
+                # immediately available to later rows. This is needed where
+                # multiple filenames share one legacy LUNA identifier.
+                index[("file", filename)] = obj
+                index[("luna", luna)] = obj
             except Exception as exc:
                 savepoint.rollback()
                 counters["errors"] += 1
