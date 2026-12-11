@@ -20,6 +20,7 @@ from sqlalchemy import func
 from sqlalchemy_utils import UUIDType
 from sqlalchemy.orm import aliased, joinedload
 from markupsafe import escape
+from legacy_luna_filenames import canonical_legacy_luna_filename
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -820,6 +821,9 @@ def find_object_for_public_search(search_term, identifier_shortcode=None):
     filename = value.rsplit("/", 1)[-1]
     if filename and filename not in candidates:
         candidates.append(filename)
+    canonical_luna_filename = canonical_legacy_luna_filename(filename)
+    if canonical_luna_filename and canonical_luna_filename not in candidates:
+        candidates.append(canonical_luna_filename)
 
     for candidate in candidates:
         identifier_query = (

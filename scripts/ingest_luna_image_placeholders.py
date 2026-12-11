@@ -17,6 +17,7 @@ import bootstrap
 from sqlalchemy.orm import joinedload
 
 from app import Identifier, IdentifierType, LUNA_IDENTIFIER_RE, Object, ObjectType, app, db, mint_ark
+from legacy_luna_filenames import canonical_legacy_luna_filename
 from project_paths import DATA_DIR
 
 
@@ -81,7 +82,7 @@ def main():
 
     parsed_rows = []
     for number, row in enumerate(rows, start=2):
-        filename = (row.get(filename_column) or "").strip()
+        filename = canonical_legacy_luna_filename(row.get(filename_column))
         luna = luna_identifier(row.get(url_column, ""))
         if not filename or not luna:
             raise SystemExit(f"Invalid filename or LUNA URL at {args.source}:{number}")
