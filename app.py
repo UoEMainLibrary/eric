@@ -288,6 +288,50 @@ def rare_books_shelfmark_search_url(shelfmark):
         'offset': '0',
     })}"
 
+
+def museums_collections_record_url(compound, dspace_handle):
+    """Return the legacy Collections record URL for a Museums DSpace work.
+
+    The DSpace export does not carry its old Collections subsite.  For Museums
+    records it is, however, determined reliably from the shelfmark convention:
+    a numeric shelfmark belongs to MIMEd, ``EU`` plus four digits to Art, and
+    all other Museums shelfmarks to Cockburn.
+    """
+    if not compound or compound.domain != "museums" or not dspace_handle:
+        return None
+    handle_prefix, separator, record_id = dspace_handle.partition("/")
+    if handle_prefix != "10683" or not separator or not record_id.isdigit():
+        return None
+
+    shelfmark = (compound.shelfmark or "").strip()
+    if shelfmark.isdigit():
+        collection = "mimed"
+    elif re.fullmatch(r"EU\d{4}", shelfmark, re.IGNORECASE):
+        collection = "art"
+    else:
+        collection = "cockburn"
+    return f"https://collections.ed.ac.uk/{collection}/record/{record_id}"
+
+
+def collections_record_url_for_object(obj):
+    """Return the appropriate legacy Collections record URL, if known."""
+    compound = obj.compound_object
+    handle = get_identifier_by_shortcode(obj, "dspace_handle")
+    return museums_collections_record_url(compound, handle.value if handle else None)
+
+
+def preferred_public_target(obj):
+    """Choose a human-facing destination for a resolved record."""
+    collections_url = collections_record_url_for_object(obj)
+    if collections_url:
+        return collections_url
+    arch_ident = get_identifier_by_shortcode(obj, "arch")
+    return (
+        construct_url(arch_ident.type.url_construct, arch_ident.value)
+        if arch_ident
+        else None
+    )
+
 def normalise_identifier_value(identifier):
     return (identifier or "").strip().rstrip("/")
 
@@ -1002,6 +1046,7 @@ def render_object_lookup_html(obj, searched_for):
         if arch_ident
         else None
     )
+    collections_url = collections_record_url_for_object(obj)
     for ident in obj.identifiers:
         # Legacy ARKs remain resolver aliases, but showing an unshouldered
         # historical form invites people to cite it instead of the canonical ARK.
@@ -1012,6 +1057,12 @@ def render_object_lookup_html(obj, searched_for):
         # matching Archipelago object, whose UUID is already stored alongside it.
         if ident.type.shortcode == "vernon_accession" and arch_url:
             url = arch_url
+        # Museums DSpace records retain a useful public record page on the
+        # appropriate Collections subsite.  Use that for both the Handle and
+        # the Museums ARK shown in the source-identifier table; the citation
+        # ARK below remains its N2T URL.
+        elif ident.type.shortcode in ("dspace_handle", "ark") and collections_url:
+            url = collections_url
         elif ident.type.shortcode == "archives_reference":
             url = archives_reference_search_url(ident.value)
         elif ident.type.shortcode == "rare_books_shelfmark":
@@ -1253,10 +1304,9 @@ def lookup(identifier_value):
 
     # Default redirect → ARCH record
     if request.args.get("format") is None:
-        arch_ident = next((i for i in obj.identifiers if i.type.shortcode == "arch"), None)
-        if arch_ident:
-            arch_url = construct_url(arch_ident.type.url_construct, arch_ident.value)
-            return redirect(arch_url, code=302)
+        target = preferred_public_target(obj)
+        if target:
+            return redirect(target, code=302)
 
     if request.args.get("format") == "html":
         return render_object_lookup_html(obj, identifier_value)
@@ -1624,7 +1674,12 @@ def resolve_ark(naan, suffix):
     if fmt == "html":
         html_rows = []
         for i in obj.identifiers:
-            url = construct_url(i.type.url_construct, i.value) or i.value
+            url = (
+                collections_record_url_for_object(obj)
+                if i.type.shortcode in ("dspace_handle", "ark")
+                and collections_record_url_for_object(obj)
+                else construct_url(i.type.url_construct, i.value) or i.value
+            )
             html_rows.append(
                 f"<tr><td>{escape(i.type.shortcode)}</td>"
                 f"<td><a href='{escape(url)}'>{escape(i.value)}</a></td></tr>"
@@ -1659,7 +1714,12 @@ def resolve_ark(naan, suffix):
     elif fmt == "json":
         all_ids = {}
         for i in obj.identifiers:
-            url = construct_url(i.type.url_construct, i.value) or i.value
+            url = (
+                collections_record_url_for_object(obj)
+                if i.type.shortcode in ("dspace_handle", "ark")
+                and collections_record_url_for_object(obj)
+                else construct_url(i.type.url_construct, i.value) or i.value
+            )
             all_ids[i.type.shortcode] = url
 
         return jsonify({
@@ -1677,20 +1737,15 @@ def resolve_ark(naan, suffix):
             "ark": full_ark,
             "naan": naan,
             "policy": "This ARK is maintained by University of Edinburgh Digital Collections.",
-            "target": construct_url(
-                next((i.type.url_construct for i in obj.identifiers if i.type.shortcode=="arch"), None),
-                next((i.value for i in obj.identifiers if i.type.shortcode=="arch"), None)
-            )
+            "target": preferred_public_target(obj)
         }
         return jsonify(info)
 
     # --- Default: redirect to canonical detail page ---
-    arch_ident = next((i for i in obj.identifiers if i.type.shortcode == "arch"), None)
-    if not arch_ident:
+    target = preferred_public_target(obj)
+    if not target:
         abort(404)
-
-    arch_url = construct_url(arch_ident.type.url_construct, arch_ident.value)
-    return redirect(arch_url, code=302)
+    return redirect(target, code=302)
 
 # ------------------------------------------------------------
 # MAIN

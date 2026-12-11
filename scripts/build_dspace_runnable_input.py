@@ -73,9 +73,16 @@ def main():
         key for key, row in review_by_key.items() if (row.get("status") or "").strip()
     }
     output_rows = []
+    skipped_blank_shelfmarks = 0
     for source_row in source_rows:
         key = source_key(source_row)
         if key in excluded:
+            continue
+        if not (source_row.get("dc.identifier") or "").strip():
+            # A Handle alone is not enough to match or create the intended
+            # shelfmark-based Compound Object. Keep this out of the runnable
+            # file for later catalogue review.
+            skipped_blank_shelfmarks += 1
             continue
         output_row = dict(source_row)
         review_row = review_by_key.get(key)
@@ -97,7 +104,8 @@ def main():
 
     print(
         f"Wrote {len(output_rows)} runnable row(s) to {args.output}; "
-        f"excluded {len(source_rows) - len(output_rows)} reviewed row(s)."
+        f"excluded {len(excluded)} reviewed row(s); "
+        f"skipped {skipped_blank_shelfmarks} blank-shelfmark row(s)."
     )
 
 
