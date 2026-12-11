@@ -1059,9 +1059,21 @@ def render_object_lookup_html(obj, searched_for):
     compound = obj.compound_object
     compound_details = ""
     if compound:
+        child_count = CompoundObjectItem.query.filter_by(compound_object_id=compound.id).count()
+        child_link = ""
+        if child_count:
+            # Keep this under the existing public search route, which is
+            # already proxied by the resolver vhost.
+            child_query = ark_ident.value if ark_ident else compound.shelfmark
+            child_url = url_for("public_search", q=child_query, children="1")
+            child_link = (
+                f"<p><a href='{escape(child_url)}'>View {child_count} child "
+                f"{'image' if child_count == 1 else 'images'} and filenames</a></p>"
+            )
         compound_details = (
             f"<p><strong>Title:</strong> {escape(compound.title or '')}</p>"
             f"<p><strong>Shelfmark:</strong> {escape(compound.shelfmark or '')}</p>"
+            + child_link
         )
 
     return f"""
@@ -1094,6 +1106,93 @@ def render_object_lookup_html(obj, searched_for):
     """
 
 
+def load_compound_with_children(compound_id):
+    """Load ordered child objects and their identifiers without an N+1 query."""
+    return (
+        CompoundObject.query
+        .options(
+            joinedload(CompoundObject.object).joinedload(Object.identifiers).joinedload(Identifier.type),
+            joinedload(CompoundObject.items)
+            .joinedload(CompoundObjectItem.object)
+            .joinedload(Object.identifiers)
+            .joinedload(Identifier.type),
+        )
+        .filter_by(id=compound_id)
+        .first()
+    )
+
+
+def render_compound_children_html(compound):
+    """Render a compound object's child images with ERIC filename links."""
+    compound = load_compound_with_children(compound.id)
+    if compound is None:
+        abort(404)
+    rows = []
+    ordered_items = sorted(
+        compound.items,
+        key=lambda item: (item.sequence is None, item.sequence or 0, item.id),
+    )
+    for item in ordered_items:
+        filenames = sorted(
+            ident.value for ident in item.object.identifiers if ident.type.shortcode == "file"
+        )
+        rendered_filenames = "<br>".join(
+            f"<a href='{escape(url_for('public_search', q=filename, identifier_type='file'))}'>"
+            f"{escape(filename)}</a>"
+            for filename in filenames
+        ) or "—"
+        rows.append(
+            f"<tr><td>{escape(str(item.sequence)) if item.sequence is not None else '—'}</td>"
+            f"<td>{rendered_filenames}</td></tr>"
+        )
+
+    title = compound.title or compound.shelfmark or "Compound object"
+    ark_ident = get_identifier_by_shortcode(compound.object, "ark")
+    back_query = ark_ident.value if ark_ident else compound.shelfmark
+    back_url = url_for("public_search", q=back_query) if back_query else None
+    back_link = (
+        f"<p><a href='{escape(back_url)}'>Return to this record</a></p>" if back_url else ""
+    )
+    return f"""
+    <html>
+    <head>
+        <title>ERIC child images: {escape(title)}</title>
+        <style>
+            body {{ font-family: sans-serif; margin: 40px; }}
+            table {{ border-collapse: collapse; width: min(80%, 70rem); }}
+            td, th {{ border: 1px solid #ddd; padding: 8px; text-align: left; }}
+            th {{ background-color: #f4f4f4; }}
+        </style>
+    </head>
+    <body>
+        <h2>Child images</h2>
+        <p><strong>Title:</strong> {escape(compound.title or '')}</p>
+        <p><strong>Shelfmark:</strong> {escape(compound.shelfmark or '')}</p>
+        <p>{len(ordered_items)} child {'image' if len(ordered_items) == 1 else 'images'}.</p>
+        <table>
+            <tr><th>Sequence</th><th>Filename</th></tr>
+            {''.join(rows)}
+        </table>
+        {back_link}
+    </body>
+    </html>
+    """
+
+
+@app.route("/object/<uuid:object_uuid>/children", strict_slashes=False)
+def compound_children(object_uuid):
+    """Provide a direct child-listing URL where the vhost exposes this route."""
+    compound = (
+        CompoundObject.query
+        .join(CompoundObject.object)
+        .filter(Object.uuid == object_uuid)
+        .first()
+    )
+    if compound is None:
+        abort(404)
+    return render_compound_children_html(compound)
+
+
 @app.route("/search", strict_slashes=False)
 def public_search():
     """Resolve an identifier/shelfmark, then fall back to a title search."""
@@ -1103,6 +1202,10 @@ def public_search():
         search_term, identifier_shortcode
     )
     if obj:
+        if request.args.get("children") == "1":
+            if obj.compound_object:
+                return render_compound_children_html(obj.compound_object)
+            abort(404)
         return render_object_lookup_html(obj, search_term)
 
     if ambiguous_identifiers:

@@ -21,7 +21,12 @@ from project_paths import DATA_DIR
 
 
 DEFAULT_SOURCE = DATA_DIR / "output" / "luna_urls_not_on_EDC_reconciled.csv"
-REQUIRED_COLUMNS = {"repro_record_id", "URL"}
+# The first pair is the reconciled CSV's schema. The second is the headings
+# used by the post-1-December LUNA export.
+SOURCE_COLUMN_PAIRS = (
+    ("repro_record_id", "URL"),
+    ("Repro ID Number#1", "lnexp_PAGEURL"),
+)
 
 
 def parse_args():
@@ -35,6 +40,17 @@ def parse_args():
 def luna_identifier(value):
     match = LUNA_IDENTIFIER_RE.search(value or "")
     return match.group(0) if match else ""
+
+
+def source_columns(fieldnames):
+    available = set(fieldnames or [])
+    for filename_column, url_column in SOURCE_COLUMN_PAIRS:
+        if {filename_column, url_column}.issubset(available):
+            return filename_column, url_column
+    accepted = " or ".join(
+        "+".join(pair) for pair in SOURCE_COLUMN_PAIRS
+    )
+    raise SystemExit(f"Source must contain either: {accepted}")
 
 
 def identifier_for(obj, shortcode):
@@ -57,14 +73,16 @@ def ensure_identifier(obj, identifier_type, value, counters):
 def main():
     args = parse_args()
     with args.source.open(encoding="utf-8-sig", newline="") as handle:
-        rows = list(csv.DictReader(handle))
-    if not rows or not REQUIRED_COLUMNS.issubset(rows[0]):
-        raise SystemExit(f"{args.source} must contain: {', '.join(sorted(REQUIRED_COLUMNS))}")
+        reader = csv.DictReader(handle)
+        filename_column, url_column = source_columns(reader.fieldnames)
+        rows = list(reader)
+    if not rows:
+        raise SystemExit(f"{args.source} contains no data rows.")
 
     parsed_rows = []
     for number, row in enumerate(rows, start=2):
-        filename = (row.get("repro_record_id") or "").strip()
-        luna = luna_identifier(row.get("URL", ""))
+        filename = (row.get(filename_column) or "").strip()
+        luna = luna_identifier(row.get(url_column, ""))
         if not filename or not luna:
             raise SystemExit(f"Invalid filename or LUNA URL at {args.source}:{number}")
         parsed_rows.append((number, filename, luna))
