@@ -1172,7 +1172,7 @@ def render_object_lookup_html(obj, searched_for):
         <title>ERIC lookup: {escape(searched_for)}</title>
         <style>
             body {{ font-family: sans-serif; margin: 40px; }}
-            .lookup-content {{ width: min(80%, 70rem); }}
+            .lookup-content {{ width: min(80%, 70rem); margin: 0 auto; }}
             table {{ border-collapse: collapse; width: 100%; }}
             td, th {{ border: 1px solid #ddd; padding: 8px; text-align: left; }}
             th {{ background-color: #f4f4f4; }}
