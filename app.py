@@ -1178,8 +1178,15 @@ def render_object_lookup_html(obj, searched_for):
             th {{ background-color: #f4f4f4; }}
             .citations {{ margin: 1rem 0; }}
             .citations table {{ width: 100%; }}
-            .thumbnail {{ float: right; width: 220px; margin: 0 0 1rem 1.5rem; }}
-            .thumbnail img {{ display: block; max-width: 220px; max-height: 220px; }}
+            .thumbnail {{
+                box-sizing: border-box;
+                float: right;
+                width: 220px;
+                margin: 0 0 1rem 1.5rem;
+                padding: 6px;
+                border: 1px solid #ddd;
+            }}
+            .thumbnail img {{ display: block; max-width: 100%; max-height: 208px; margin-left: auto; }}
         </style>
     </head>
     <body>
