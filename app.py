@@ -1186,7 +1186,7 @@ def render_object_lookup_html(obj, searched_for):
                 padding: 6px;
                 border: 1px solid #ddd;
             }}
-            .thumbnail img {{ display: block; max-width: 100%; max-height: 208px; margin-left: auto; }}
+            .thumbnail img {{ display: block; max-width: 100%; max-height: 208px; margin: 0 auto; }}
         </style>
     </head>
     <body>
