@@ -1146,7 +1146,7 @@ def render_object_lookup_html(obj, searched_for):
                     f"{public_ark_url(child_ark_ident.value)}/full/!300,300/0/default.jpg"
                 )
                 thumbnail_section = (
-                    "<section class='thumbnail'><h3>First child</h3>"
+                    "<section class='thumbnail'>"
                     f"<a href='{escape(thumbnail_url)}'><img src='{escape(thumbnail_url)}' "
                     "alt='Thumbnail of the first child image'></a></section>"
                 )
