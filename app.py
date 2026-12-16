@@ -1113,8 +1113,43 @@ def render_object_lookup_html(obj, searched_for):
 
     compound = obj.compound_object
     compound_details = ""
+    thumbnail_section = ""
+    image_ark_ident = get_identifier_by_shortcode(obj, "ark")
+    if obj.type and obj.type.name == "Image" and image_ark_ident:
+        thumbnail_url = f"{public_ark_url(image_ark_ident.value)}/full/!300,300/0/default.jpg"
+        thumbnail_section = (
+            "<section class='thumbnail'><h3>Image</h3>"
+            f"<a href='{escape(thumbnail_url)}'><img src='{escape(thumbnail_url)}' "
+            "alt='Thumbnail of this image'></a></section>"
+        )
     if compound:
         child_count = CompoundObjectItem.query.filter_by(compound_object_id=compound.id).count()
+        first_child = (
+            CompoundObjectItem.query
+            .options(
+                joinedload(CompoundObjectItem.object)
+                .joinedload(Object.identifiers)
+                .joinedload(Identifier.type)
+            )
+            .filter_by(compound_object_id=compound.id)
+            .order_by(
+                CompoundObjectItem.sequence.is_(None),
+                CompoundObjectItem.sequence,
+                CompoundObjectItem.id,
+            )
+            .first()
+        )
+        if first_child:
+            child_ark_ident = get_identifier_by_shortcode(first_child.object, "ark")
+            if child_ark_ident:
+                thumbnail_url = (
+                    f"{public_ark_url(child_ark_ident.value)}/full/!300,300/0/default.jpg"
+                )
+                thumbnail_section = (
+                    "<section class='thumbnail'><h3>First child image</h3>"
+                    f"<a href='{escape(thumbnail_url)}'><img src='{escape(thumbnail_url)}' "
+                    "alt='Thumbnail of the first child image'></a></section>"
+                )
         child_link = ""
         if child_count:
             # Keep this under the existing public search route, which is
@@ -1142,12 +1177,15 @@ def render_object_lookup_html(obj, searched_for):
             th {{ background-color: #f4f4f4; }}
             .citations {{ margin: 2rem 0; }}
             .citations table {{ width: min(100%, 70rem); }}
+            .thumbnail {{ margin: 1.5rem 0; }}
+            .thumbnail img {{ display: block; max-width: 300px; max-height: 300px; }}
         </style>
     </head>
     <body>
         <h2>ERIC lookup</h2>
         <p><strong>Searched for:</strong> {escape(searched_for)}</p>
         {compound_details}
+        {thumbnail_section}
         <p><strong>Internal UUID:</strong> {escape(str(obj.uuid))}</p>
         <p><strong>Primary ID:</strong> {escape(obj.primary_id)}</p>
         {citation_section}
