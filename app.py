@@ -1118,7 +1118,7 @@ def render_object_lookup_html(obj, searched_for):
     if obj.type and obj.type.name == "Image" and image_ark_ident:
         thumbnail_url = f"{public_ark_url(image_ark_ident.value)}/full/!300,300/0/default.jpg"
         thumbnail_section = (
-            "<section class='thumbnail'><h3>Image</h3>"
+            "<section class='thumbnail'>"
             f"<a href='{escape(thumbnail_url)}'><img src='{escape(thumbnail_url)}' "
             "alt='Thumbnail of this image'></a></section>"
         )
@@ -1146,7 +1146,7 @@ def render_object_lookup_html(obj, searched_for):
                     f"{public_ark_url(child_ark_ident.value)}/full/!300,300/0/default.jpg"
                 )
                 thumbnail_section = (
-                    "<section class='thumbnail'><h3>First child image</h3>"
+                    "<section class='thumbnail'><h3>First child</h3>"
                     f"<a href='{escape(thumbnail_url)}'><img src='{escape(thumbnail_url)}' "
                     "alt='Thumbnail of the first child image'></a></section>"
                 )
@@ -1182,9 +1182,9 @@ def render_object_lookup_html(obj, searched_for):
         </style>
     </head>
     <body>
+        {thumbnail_section}
         <h2>ERIC lookup</h2>
         <p><strong>Searched for:</strong> {escape(searched_for)}</p>
-        {thumbnail_section}
         {compound_details}
         <p><strong>Internal UUID:</strong> {escape(str(obj.uuid))}</p>
         <p><strong>Primary ID:</strong> {escape(obj.primary_id)}</p>
