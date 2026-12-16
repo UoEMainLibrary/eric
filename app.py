@@ -1177,15 +1177,15 @@ def render_object_lookup_html(obj, searched_for):
             th {{ background-color: #f4f4f4; }}
             .citations {{ margin: 2rem 0; }}
             .citations table {{ width: min(100%, 70rem); }}
-            .thumbnail {{ margin: 1.5rem 0; }}
+            .thumbnail {{ float: right; width: 300px; margin: 0 0 1.5rem 2rem; }}
             .thumbnail img {{ display: block; max-width: 300px; max-height: 300px; }}
         </style>
     </head>
     <body>
         <h2>ERIC lookup</h2>
         <p><strong>Searched for:</strong> {escape(searched_for)}</p>
-        {compound_details}
         {thumbnail_section}
+        {compound_details}
         <p><strong>Internal UUID:</strong> {escape(str(obj.uuid))}</p>
         <p><strong>Primary ID:</strong> {escape(obj.primary_id)}</p>
         {citation_section}
