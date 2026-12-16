@@ -1172,16 +1172,18 @@ def render_object_lookup_html(obj, searched_for):
         <title>ERIC lookup: {escape(searched_for)}</title>
         <style>
             body {{ font-family: sans-serif; margin: 40px; }}
-            table {{ border-collapse: collapse; width: min(80%, 70rem); }}
+            .lookup-content {{ width: min(80%, 70rem); }}
+            table {{ border-collapse: collapse; width: 100%; }}
             td, th {{ border: 1px solid #ddd; padding: 8px; text-align: left; }}
             th {{ background-color: #f4f4f4; }}
-            .citations {{ margin: 2rem 0; }}
-            .citations table {{ width: min(100%, 70rem); }}
-            .thumbnail {{ float: right; width: 300px; margin: 0 0 1.5rem 2rem; }}
-            .thumbnail img {{ display: block; max-width: 300px; max-height: 300px; }}
+            .citations {{ margin: 1rem 0; }}
+            .citations table {{ width: 100%; }}
+            .thumbnail {{ float: right; width: 220px; margin: 0 0 1rem 1.5rem; }}
+            .thumbnail img {{ display: block; max-width: 220px; max-height: 220px; }}
         </style>
     </head>
     <body>
+        <div class='lookup-content'>
         {thumbnail_section}
         <h2>ERIC lookup</h2>
         <p><strong>Searched for:</strong> {escape(searched_for)}</p>
@@ -1194,6 +1196,7 @@ def render_object_lookup_html(obj, searched_for):
             <tr><th>Identifier type</th><th>Identifier</th></tr>
             {''.join(html_rows)}
         </table>
+        </div>
     </body>
     </html>
     """
